@@ -1,7 +1,7 @@
 /**
  * clean_archive.js — Eenmalige (her)sanering van het bestaande archief.
  *
- * Elk artikel wordt getoetst:
+ * Elk artikel wordt getoetst (handmatig goedgekeurd, match: "archive", blijft staan):
  *  1. Naam in titel/beschrijving        -> behouden  (match: "meta")
  *  2. Naam in de artikelpagina (fetch)  -> behouden  (match: "body")
  *  3. Pagina bereikbaar, naam ontbreekt -> VERWIJDEREN
@@ -17,7 +17,7 @@ const lib = require("./newslib");
 
 async function main() {
   const cfg = lib.loadConfig(process.argv[2]);
-  const regex = lib.buildSearchRegex(cfg);
+  const matcher = lib.buildNameMatcher(cfg);
   const cache = lib.loadCache(cfg.cacheFile);
   const concurrency = parseInt(process.env.CONCURRENCY || "6", 10);
 
@@ -55,7 +55,9 @@ async function main() {
   // Laag 1 direct afhandelen; rest in de body-check-wachtrij
   const queue = [];
   for (const a of articles) {
-    if (regex.test(a.title) || regex.test(a.description)) {
+    if (a.match === "archive") {
+      keep.push(a);
+    } else if (lib.metaMatch(a, matcher)) {
       a.match = "meta";
       keep.push(a);
     } else {
@@ -68,7 +70,8 @@ async function main() {
   async function worker() {
     while (queue.length) {
       const a = queue.shift();
-      const verdict = await lib.bodyCheck(a.link, regex, cache);
+      a.link = await lib.resolveGoogleLink(a.link);
+      const verdict = await lib.articleCheck(a, matcher, cache);
       done++;
       if (done % 20 === 0) {
         lib.saveCache(cfg.cacheFile, cache); // tussentijds bewaren
@@ -78,8 +81,10 @@ async function main() {
         a.match = "body";
         keep.push(a);
       } else if (verdict === "nomatch") {
+        delete a.match;
         removed.push(a);
       } else {
+        delete a.match;
         review.push(a);
       }
     }
@@ -91,8 +96,10 @@ async function main() {
 
   const reviewFile = cfg.reviewFile || "data/review_articles.json";
   const removedFile = reviewFile.replace(/review/, "removed");
-  fs.writeFileSync(reviewFile, JSON.stringify(lib.sortByDateDesc(review), null, 2));
-  fs.writeFileSync(removedFile, JSON.stringify(lib.sortByDateDesc(removed), null, 2));
+  // Elk artikel staat op één plek: het nieuwste oordeel wint.
+  const keys = (list) => list.map((a) => lib.getDedupKey(a.title));
+  lib.mergeList(reviewFile, review, new Set([...keys(keep), ...keys(removed)]));
+  lib.mergeList(removedFile, removed, new Set([...keys(keep), ...keys(review)]));
 
   console.log(`\n===== RESULTAAT =====`);
   console.log(`Behouden:     ${keep.length}  -> ${cfg.dataFile}`);

@@ -1,11 +1,13 @@
 {
   "searchTerms": ["Eijbaard"],
+  "confirmNames": ["Mark Eijbaard", "wethouder Eijbaard"],
+  "excludeNames": ["Wouter Eijbaard"],
   "dataFile": "data/news.json",
   "cacheFile": "data/bodycheck_cache.json",
   "reviewFile": "data/review_articles.json",
   "googleFeedEnv": "RSS_FEED_URL",
-  "googleFeedIsNameQuery": true,
   "maxBodyChecksPerRun": 70,
+  "maxSearchChecksPerRun": 40,
   "directFeeds": [
     { "url": "https://www.dewoudenberger.nl/rss", "source_id": "dewoudenberger.nl" },
     { "url": "https://xon.nu/feed/", "source_id": "xon.nu" },

@@ -3,8 +3,8 @@
  *
  * Garanties:
  *  - Er komt GEEN artikel in het archief zonder bewezen naamvermelding
- *    (meta-, body- of query-match). Een definitieve body-no-match wint
- *    altijd, ook van de Google-zoekfeed.
+ *    (meta- of body-match). Wat niet te controleren is, ook uit de
+ *    Google-zoekfeed, gaat naar het reviewbestand.
  *  - Eén kapotte feed blokkeert de rest niet.
  *  - Bij een schema-fout of verdacht krimpend archief wordt er NIETS
  *    weggeschreven (workflow faalt hard, oude data blijft intact).
@@ -15,10 +15,11 @@ const lib = require("./newslib");
 
 async function main() {
   const cfg = lib.loadConfig(process.argv[2]);
-  const regex = lib.buildSearchRegex(cfg);
+  const matcher = lib.buildNameMatcher(cfg);
   const cache = lib.loadCache(cfg.cacheFile);
   const maxBodyChecks = cfg.maxBodyChecksPerRun ?? 40;
-  let bodyChecksDone = 0;
+  const maxSearchChecks = cfg.maxSearchChecksPerRun ?? 40;
+  const review = [];
 
   console.log(`Config: ${cfg._path} | zoektermen: ${cfg.searchTerms.join(", ")}`);
 
@@ -49,29 +50,21 @@ async function main() {
   let added = 0;
 
   /* ---- helper: beslis of een kandidaat erin mag ---- */
-  async function admit(article, { trustedQuery = false } = {}) {
+  const feedBudget = { used: 0, max: maxBodyChecks };
+  const searchBudget = { used: 0, max: maxSearchChecks };
+
+  async function judge(article, budget) {
     // Laag 1: naam in titel of beschrijving
-    if (regex.test(article.title) || regex.test(article.description)) {
+    if (lib.metaMatch(article, matcher)) {
       article.match = "meta";
-      return true;
+      return "match";
     }
     // Laag 2: naam in de artikelpagina zelf
-    if (bodyChecksDone < maxBodyChecks) {
-      bodyChecksDone++;
-      const verdict = await lib.bodyCheck(article.link, regex, cache);
-      if (verdict === "match") {
-        article.match = "body";
-        return true;
-      }
-      if (verdict === "nomatch") return false; // definitief: naam ontbreekt
-    }
-    // Niet verifieerbaar: alleen toelaten als de bron een zoekfeed
-    // op de naam zelf is (relevantie door de query gegarandeerd).
-    if (trustedQuery) {
-      article.match = "query";
-      return true;
-    }
-    return false;
+    if (budget.used >= budget.max) return "skipped"; // volgende run opnieuw
+    budget.used++;
+    const verdict = await lib.articleCheck(article, matcher, cache);
+    if (verdict === "match") article.match = "body";
+    return verdict;
   }
 
   /* ---- STAP 2: directe krantenfeeds ---- */
@@ -84,7 +77,7 @@ async function main() {
         if (!article.title || !article.link) continue;
         const key = lib.getDedupKey(article.title);
         if (unique.has(key)) continue;
-        if (await admit(article, { trustedQuery: false })) {
+        if ((await judge(article, feedBudget)) === "match") {
           unique.set(key, article);
           added++;
           console.log(`   + ${article.title} [${article.match}]`);
@@ -111,10 +104,14 @@ async function main() {
         article.link = await lib.resolveGoogleLink(article.link);
         const domain = lib.getDomain(article.link);
         if (domain && domain !== "news.google.com") article.source_id = domain;
-        if (await admit(article, { trustedQuery: cfg.googleFeedIsNameQuery !== false })) {
+        const verdict = await judge(article, searchBudget);
+        if (verdict === "match") {
           unique.set(key, article);
           added++;
           console.log(`   + ${article.title} [${article.match}]`);
+        } else if (verdict === "unverifiable") {
+          review.push(article);
+          console.log(`   ? ${article.title} [review]`);
         }
       }
     } catch (e) {
@@ -136,9 +133,16 @@ async function main() {
 
   lib.writeArticles(cfg.dataFile, combined);
   lib.saveCache(cfg.cacheFile, cache);
+  // Wat inmiddels in het archief staat hoeft niet meer beoordeeld te worden.
+  lib.mergeList(
+    cfg.reviewFile || "data/review_articles.json",
+    review,
+    new Set(unique.keys())
+  );
   console.log(
     `\nKlaar: ${added} nieuw, totaal ${combined.length} artikelen ` +
-      `(${bodyChecksDone} body-checks deze run).`
+      `(${feedBudget.used + searchBudget.used} body-checks deze run, ` +
+      `${review.length} niet te controleren).`
   );
 }
 

@@ -7,7 +7,7 @@
  *  - verplichte velden aanwezig (title, link, pubDate, source_id)
  *  - geldige ISO-datums
  *  - geen dubbele titels
- *  - elk artikel heeft een geldige match-herkomst (meta/body/query/archive)
+ *  - elk artikel heeft een geldige match-herkomst (meta/body/archive)
  *  - elk meta-artikel bevat de zoekterm ook echt in titel/beschrijving
  */
 
@@ -15,7 +15,7 @@ const fs = require("fs");
 const lib = require("./newslib");
 
 const cfg = lib.loadConfig(process.argv[2]);
-const regex = lib.buildSearchRegex(cfg);
+const matcher = lib.buildNameMatcher(cfg);
 
 const data = JSON.parse(fs.readFileSync(cfg.dataFile, "utf-8"));
 const errors = lib.validateArticles(data, { requireMatch: true });
@@ -25,7 +25,7 @@ if (Array.isArray(data)) {
     if (
       a &&
       a.match === "meta" &&
-      !(regex.test(a.title || "") || regex.test(a.description || ""))
+      !lib.metaMatch(a, matcher)
     ) {
       errors.push(
         `Item ${i} ("${a.title}"): match="meta" maar zoekterm staat niet in titel/beschrijving.`
